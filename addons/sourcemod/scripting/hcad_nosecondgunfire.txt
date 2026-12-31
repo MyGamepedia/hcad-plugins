@@ -1,0 +1,132 @@
+#pragma newdecls required
+#pragma semicolon 1
+
+#include <sourcemod>
+#include <sdkhooks>
+#include <sdktools>
+#include <dhooks>
+
+#define WEAPON_BERETTA_CLASSNAME 	"weapon_beretta"
+#define WEAPON_M500_CLASSNAME 		"weapon_shotgun"
+
+#define	BERETTA_FASTEST_REFIRE_TIME	0.1
+
+DynamicHook hkBaseCombatWeaponSecondaryAttack;
+DynamicHook hkBaseCombatWeaponItemPostFrame;
+DynamicHook hkBaseCombatWeaponPrimaryAttack;
+
+//-----------------------------------------------------------------------------
+// Purpose: Copy from SourceCoop, used to hook virtual methods.
+//-----------------------------------------------------------------------------
+stock void LoadDHookVirtual(GameData gameConfig, DynamicHook &hook, const char[] functionName)
+{
+    hook = DynamicHook.FromConf(gameConfig, functionName);
+    if (hook == null)
+    {
+        SetFailState("Couldn't create hook %s", functionName);
+    }
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Init plugin.
+//-----------------------------------------------------------------------------
+public Plugin myinfo = {
+    name = "[HCAD] Secondary Attack Block",
+    author = "MyGamepedia",
+    description = "Shotgun and beretta secondary attack blocks.",
+    version = "1.0",
+    url = ""
+};
+
+
+public void OnPluginStart()
+{
+    GameData gameConfig = LoadGameConfigFile("hcad_custom_gamedata");
+    if (gameConfig == null)
+        SetFailState("Failed to load gamedata: hcad_custom_gamedata.txt");
+		
+	LoadDHookVirtual(gameConfig, hkBaseCombatWeaponSecondaryAttack, "CBaseCombatWeapon::SecondaryAttack");
+	LoadDHookVirtual(gameConfig, hkBaseCombatWeaponItemPostFrame, "CBaseCombatWeapon::ItemPostFrame");
+	LoadDHookVirtual(gameConfig, hkBaseCombatWeaponPrimaryAttack, "CBaseCombatWeapon::PrimaryAttack");
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Hook gun creatiion.
+//-----------------------------------------------------------------------------
+public void OnEntityCreated(int entity, const char[] classname)
+{
+	if (StrEqual(classname, WEAPON_BERETTA_CLASSNAME))
+	{
+		DHookEntity(hkBaseCombatWeaponSecondaryAttack, false, entity, _, Hook_BerettaSecondaryAttack);
+		DHookEntity(hkBaseCombatWeaponItemPostFrame, false, entity, _, Hook_BerettaItemPostFrame);
+		DHookEntity(hkBaseCombatWeaponPrimaryAttack, false, entity, _, Hook_BerettaPrimaryAttack);
+		return;
+	}
+	
+	if (StrEqual(classname, WEAPON_M500_CLASSNAME))
+	{
+		DHookEntity(hkBaseCombatWeaponSecondaryAttack, false, entity, _, Hook_M500SecondaryAttack);
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: No alt fire for this gun.
+//-----------------------------------------------------------------------------
+public MRESReturn Hook_M500SecondaryAttack(int _this)
+{
+    return MRES_Supercede;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: No alt fire for this gun.
+//-----------------------------------------------------------------------------
+public MRESReturn Hook_BerettaSecondaryAttack(int _this)
+{
+    return MRES_Supercede;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Allow beretta refire when we don't hold the buttun, so we emit fast refire by mause spam.
+//-----------------------------------------------------------------------------
+public MRESReturn Hook_BerettaItemPostFrame(int _this)
+{
+	int iOwner = GetEntPropEnt(_this, Prop_Send, "m_hOwner");
+	
+	//no single player owner
+	if (iOwner != 1)
+		return MRES_Ignored;
+		
+    bool bNoAttachHold = (GetEntProp(iOwner, Prop_Data, "m_nButtons") & IN_ATTACK) == 0;
+	
+	//holds attack
+	if (!bNoAttachHold)
+		return MRES_Ignored;
+		
+		
+	float flNextAttack = GetEntPropFloat(_this, Prop_Send, "m_flNextPrimaryAttack");
+	float flGameTime = GetGameTime();
+		
+	//no reset need
+	if (flNextAttack <= flGameTime)
+		return MRES_Ignored;
+		
+	float flSoonest =  GetEntPropFloat(_this, Prop_Data, "m_flSoonestAttack");
+	
+	//reset as we have delay and no attack hold
+	if (flSoonest <= flGameTime)
+	{
+		SetEntPropFloat(_this, Prop_Send, "m_flNextPrimaryAttack", flGameTime);
+		return MRES_Ignored;
+	}
+	
+    return MRES_Ignored;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: No alt fire for this gun.
+//-----------------------------------------------------------------------------
+public MRESReturn Hook_BerettaPrimaryAttack(int _this)
+{
+	SetEntPropFloat(_this, Prop_Data, "m_flSoonestAttack", GetGameTime() + BERETTA_FASTEST_REFIRE_TIME);
+    return MRES_Ignored;
+}
